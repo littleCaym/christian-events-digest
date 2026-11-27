@@ -1,0 +1,14 @@
+.venv/
+__pycache__/
+
+.env
+.env.*
+!.env.example
+
+*.session
+*.session-journal
+
+events.db
+events.db-*
+posts_sample.json
+events_sample.json
