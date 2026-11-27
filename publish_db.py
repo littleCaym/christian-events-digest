@@ -139,9 +139,10 @@ def main():
             return
 
         for _, event, source in selected:
+            mark = " ⚠ ПРОВЕРЬ ДАТУ" if event.get("date_warning") else ""
             print(
                 f"  • {event.get('title')} | {event.get('date')} | "
-                f"{source.get('url')}"
+                f"{source.get('url')}{mark}"
             )
 
         if input("\nОтправить? Введи да: ").strip().lower() != "да":

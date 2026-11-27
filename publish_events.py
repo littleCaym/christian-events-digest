@@ -69,6 +69,13 @@ def format_card(event, source):
             + text_value(event["registration_url"])
         )
 
+    if event.get("date_warning"):
+        lines.append("")
+        lines.append(
+            "⚠️ Дату стоит проверить по оригиналу: "
+            "день недели в тексте не совпадает с датой."
+        )
+
     lines.extend([
         "",
         f"Источник: {text_value(source.get('channel_title'))}",

@@ -1,8 +1,8 @@
-import re
 import json
+import re
 import sqlite3
 import time
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -13,6 +13,47 @@ PROJECT_DIR = Path(__file__).resolve().parent
 DB_PATH = PROJECT_DIR / "events.db"
 
 POSTS_LIMIT = 50
+
+WEEKDAY_NAMES = [
+    "понедельник", "вторник", "среда", "четверг",
+    "пятница", "суббота", "воскресенье",
+]
+
+WEEKDAY_PATTERNS = {
+    0: r"понедельник\w*",
+    1: r"вторник\w*",
+    2: r"\bсред(?:а|у|ы|е|ой)\b",
+    3: r"четверг\w*",
+    4: r"пятниц\w*",
+    5: r"суббот\w*",
+    6: r"воскресень\w*",
+}
+
+
+def calendar_hint(published_at):
+    start = datetime.fromisoformat(published_at).date()
+    lines = []
+
+    for offset in range(15):
+        day = start + timedelta(days=offset)
+        lines.append(f"{day.isoformat()} — {WEEKDAY_NAMES[day.weekday()]}")
+
+    return "\n".join(lines)
+
+
+def has_weekday_mismatch(event, text):
+    try:
+        event_date = date.fromisoformat(event.get("date"))
+    except (TypeError, ValueError):
+        return False
+
+    mentioned = {
+        number
+        for number, pattern in WEEKDAY_PATTERNS.items()
+        if re.search(pattern, text, re.IGNORECASE)
+    }
+
+    return bool(mentioned) and event_date.weekday() not in mentioned
 
 def normalize_text(text):
     text = text.replace("🔟", "10")
@@ -27,7 +68,11 @@ def build_prompt(post):
         f"Дата проверки: {today}, часовой пояс Europe/Moscow.\n"
         f"Дата публикации: {post['published_at']}.\n\n"
         "Найди анонсы мероприятий, а не отчёты о прошедших событиях.\n"
-        "Относительные даты определяй по дате публикации.\n"
+        "Относительные даты («сегодня», «завтра», «в эту субботу») "
+        "определяй только по календарю ниже, начиная с даты публикации. "
+        "Не вычисляй дни недели самостоятельно.\n"
+        "Календарь от даты публикации:\n"
+        f"{calendar_hint(post['published_at'])}\n\n"
         "Извлекай и прошедшие к дате проверки анонсы: "
         "фильтрацию по дате выполним отдельно.\n"
         "Если точную дату определить нельзя, верни null.\n"
@@ -58,6 +103,9 @@ def normalize_event(event, source_text):
     if not evidence_found:
         event["price_rub"] = None
         event["price_evidence"] = None
+
+    if has_weekday_mismatch(event, source_text):
+        event["date_warning"] = True
 
     return event
 
