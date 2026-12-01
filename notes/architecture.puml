@@ -1,0 +1,101 @@
+@startuml telegram-events-architecture
+title Telegram-дайджест анонсов: архитектура компонентов
+skinparam componentStyle rectangle
+skinparam shadowing false
+left to right direction
+
+actor "Пользователь" as User
+
+package "Внешние сервисы" {
+  cloud "Telegram\n(MTProto)" as TgSource
+  cloud "Telegram Bot API" as BotApi
+  node "Приватный канал\nдайджеста" as DigestChannel
+}
+
+package "Локальный ПК (Windows)" {
+
+  node "LM Studio\nlocalhost:1234/v1\nлокальная модель" as LMStudio
+
+  database "events.db\n(SQLite)\nканалы, посты,\nсобытия, статусы" as DB
+
+  file ".env\nтокен бота, ID канала,\napi_id, api_hash" as Env
+  file "telegram_reader.session\nсессия Telethon" as Session
+
+  package "Проект telegram-events" {
+
+    component "run_all.py\nоркестратор цикла" as RunAll
+
+    package "Настройка (разово)" {
+      component "init_db.py\nсоздание схемы БД" as InitDb
+      component "add_channel.py\nдобавление канала" as AddChannel
+      component "list_channels.py\nпоиск ID каналов" as ListChannels
+      component "get_channel_id.py\nID канала публикации" as GetChannelId
+    }
+
+    package "Сбор" {
+      component "collect_new.py\nчтение постов (Telethon),\nобъединение альбомов" as Collect
+    }
+
+    package "Анализ" {
+      component "analyze_db.py\nочередь постов, календарь,\nнормализация, проверка\nдней недели" as Analyze
+      component "test_pipeline.py\nextract_events:\nзапрос к модели,\nразбор JSON" as Pipeline
+      component "test_llm.py\nBASE_URL, MODEL,\nсистемный промпт" as LlmConfig
+    }
+
+    package "Публикация" {
+      component "publish_db.py\nотбор событий,\nручное подтверждение" as PublishDb
+      component "publish_events.py\nформат карточек,\nотправка через Bot API" as PublishLib
+    }
+
+    component "debug_post.py\nпроверка одного поста\nбез записи в БД" as Debug
+  }
+}
+
+User --> RunAll : запуск
+User --> PublishDb : подтверждает\nпубликацию (да/нет)
+User --> AddChannel : выбирает каналы
+
+RunAll --> Collect : 1. сбор
+RunAll --> LMStudio : 2. проверка\nдоступности
+RunAll --> Analyze : 3. анализ
+RunAll --> PublishDb : 4. публикация\n(пропуск: --no-publish)
+
+InitDb --> DB : создаёт таблицы
+AddChannel --> DB : записывает канал
+ListChannels --> TgSource : список диалогов
+GetChannelId --> BotApi : получает ID
+
+Collect --> TgSource : читает сообщения
+Collect --> DB : сохраняет посты
+Collect ..> Session : авторизация
+Collect ..> Env : api_id, api_hash
+
+Analyze --> DB : читает необработанные\nпосты, пишет события
+Analyze --> Pipeline : промпт + пост
+Pipeline --> LlmConfig : настройки модели
+Pipeline --> LMStudio : HTTP-запрос\n(OpenAI-совместимый API)
+Pipeline ..> Analyze : JSON событий
+
+PublishDb --> DB : выбирает события,\nотмечает sent
+PublishDb --> PublishLib : карточки
+PublishLib --> BotApi : sendMessage
+PublishLib ..> Env : токен, ID канала
+BotApi --> DigestChannel : публикация
+
+Debug --> DB : только чтение
+Debug --> Analyze : build_prompt,\nnormalize_event
+Debug --> Pipeline : extract_events
+
+note right of PublishDb
+  Автоматическая отправка отключена:
+  перед публикацией показывается
+  список событий и предупреждения
+  «ПРОВЕРЬ ДАТУ».
+end note
+
+note bottom of DB
+  В Git не попадают: .env, *.session,
+  events.db
+end note
+
+@enduml
